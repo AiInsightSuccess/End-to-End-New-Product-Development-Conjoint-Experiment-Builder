@@ -3,6 +3,11 @@
 How to put the Conjoint Experiment Builder online so that anyone can create an
 experiment, share its questionnaire link, collect responses and download them.
 
+Live copy: https://aiinsightsuccess.github.io/End-to-End-New-Product-Development-Conjoint-Experiment-Builder/
+
+The Sales Forecasting builder can share the same Supabase project: put the
+same two values in its `assets/config.js` and do not run the SQL again.
+
 ## Try it first (no setup)
 
 Open `index.html` in a browser. With `assets/config.js` left empty the app
@@ -30,6 +35,7 @@ the AI Insights for Success website.
 
    ```js
    window.CBC_CONFIG = {
+     // The project address only. The app accepts it with or without "/rest/v1" on the end.
      supabaseUrl: "https://YOUR-PROJECT.supabase.co",
      supabaseKey: "sb_publishable_...",
    };
@@ -108,6 +114,15 @@ To show the app inside the Wix page instead:
 The app shows an **Open in a new tab** button whenever it is running inside a
 frame.
 
+## Updating the app later
+
+When you upload a new version of the files, leave `assets/config.js` out, or
+check afterwards that it still holds your project URL and key. Files whose
+names start with a dot (`.github`, `.gitignore`, `.nojekyll`) are hidden on
+most computers and are skipped when you drag a folder into GitHub; on a Mac
+press Cmd+Shift+. in Finder to show them, or create them on GitHub with
+**Add file -> Create new file**.
+
 ## Privacy line
 
 Every questionnaire ends with a short note: no name, email or contact details
@@ -145,6 +160,11 @@ row per respondent with `run_id_1 ... run_id_N` set to 1 for chosen profiles and
 the **Download responses (CSV)** file can be analysed there too. The analysis
 is the same binary logistic regression as the notebook, with standard errors
 clustered by respondent.
+
+With **random order** switched on (the default), each respondent gets the
+questions, and the choices inside each question, in their own order. Answers
+are always saved against the original question and `run_id`, so the order shown
+never changes the data.
 
 Results are held back until there are at least 10 respondents, or two more
 than the number of model terms if that is larger (15 for the sample design).

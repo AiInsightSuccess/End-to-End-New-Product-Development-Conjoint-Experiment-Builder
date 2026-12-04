@@ -40,8 +40,40 @@
     question: "Which option would you choose?",
   };
 
+  const SINGULAR = { " days": " day", " hours": " hour", " weeks": " week", " months": " month", " years": " year", " inches": " inch" };
+
+  function decimalsOf(text) {
+    const match = /\.(\d+)$/.exec(String(text));
+    return match ? match[1].length : 0;
+  }
+
+  /**
+   * How a level reads to people: "$300", "6.1 inches", "Up to 1 day".
+   * Number features show the same number of decimals for every level (5.0, 6.1, 7.0).
+   */
+  function formatLevel(feature, level) {
+    let text = String(level);
+    let suffix = feature.suffix || "";
+    if ((feature.kind === "continuous" || feature.kind === "discrete") && text !== "" && isFinite(Number(text))) {
+      const decimals = Math.max.apply(null, (feature.levels || []).concat([text]).map(decimalsOf));
+      if (decimals > 0 && decimals <= 6) text = Number(text).toFixed(decimals);
+      if (Number(text) === 1 && SINGULAR[suffix]) suffix = SINGULAR[suffix];
+    }
+    return (feature.prefix || "") + text + suffix;
+  }
+
   function letter(index) {
     return index < 26 ? String.fromCharCode(65 + index) : String(index + 1);
+  }
+
+  function shuffle(list) {
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const swap = list[i];
+      list[i] = list[j];
+      list[j] = swap;
+    }
+    return list;
   }
 
   function chunk(list, size) {
@@ -66,8 +98,18 @@
     const questions = chunk(config.design || [], size);
     const allowNone = config.allowNone !== false;
     const showRunId = config.showRunId !== false;
-    const answers = [];
-    let current = 0;
+    const answers = questions.map(() => 0);
+    let current = 0; // how many questions this respondent has answered
+
+    // Each respondent can get the questions, and the choices inside each one, in
+    // their own random order. Answers are always saved against the original
+    // question and run_id, so the order shown never affects the analysis.
+    const questionOrder = questions.map((_, index) => index);
+    const choiceOrder = questions.map((profiles) => profiles.map((_, index) => index));
+    if (config.randomize) {
+      shuffle(questionOrder);
+      choiceOrder.forEach(shuffle);
+    }
 
     container.textContent = "";
     container.classList.add("survey");
@@ -114,7 +156,8 @@
     }
 
     function render() {
-      const profiles = questions[current];
+      const questionIndex = questionOrder[current];
+      const profiles = choiceOrder[questionIndex].map((index) => questions[questionIndex][index]);
       let selected = null; // run_id, or 0 for none
       const name = "cbc-choice-" + current;
 
@@ -156,7 +199,7 @@
       features.forEach((feature, f) => {
         const row = h("tr", null, [h("th", { class: "feature", scope: "row", text: feature.label || feature.name })]);
         profiles.forEach((profile, index) => {
-          const text = (feature.prefix || "") + profile.levels[f] + (feature.suffix || "");
+          const text = formatLevel(feature, profile.levels[f]);
           const cell = h("td", { class: "choice-cell", text, onclick: () => select(profile.run_id) });
           columnCells[index].push(cell);
           row.appendChild(cell);
@@ -199,7 +242,7 @@
           h("span", { class: "choice-card-body" }, features.map((feature, f) =>
             h("span", { class: "pair" }, [
               h("span", { class: "k", text: feature.label || feature.name }),
-              h("span", { class: "v", text: (feature.prefix || "") + profile.levels[f] + (feature.suffix || "") }),
+              h("span", { class: "v", text: formatLevel(feature, profile.levels[f]) }),
             ])
           )),
         ]);
@@ -220,7 +263,7 @@
 
       submit.addEventListener("click", () => {
         if (selected === null) return;
-        answers[current] = selected;
+        answers[questionIndex] = selected;
         current += 1;
         if (current >= questions.length) finish();
         else {
@@ -255,5 +298,5 @@
     render();
   }
 
-  root.CBCSurvey = { mount, h, DEFAULT_TEXT };
+  root.CBCSurvey = { mount, h, formatLevel, DEFAULT_TEXT };
 })(typeof self !== "undefined" ? self : this);

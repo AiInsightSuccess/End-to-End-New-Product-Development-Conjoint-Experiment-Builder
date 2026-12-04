@@ -1,4 +1,7 @@
 -- Storage for the Conjoint Experiment Builder (index.html and survey.html).
+-- The same tables also serve the Sales Forecasting builder, so one
+-- Supabase project can back both apps. If you already ran this file there,
+-- you do not need to run it again.
 --
 -- Run this once in your Supabase project: Dashboard -> SQL Editor -> paste -> Run.
 -- It is safe to run again.

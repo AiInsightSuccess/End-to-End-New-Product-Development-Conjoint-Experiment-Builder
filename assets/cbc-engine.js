@@ -6,9 +6,9 @@
  *   Feature_specs.csv -> Feature_template.csv -> fractional_factorial_design.csv
  *   -> survey responses -> logistic-regression conjoint results
  *
- * It is a JavaScript port of the Python in the companion notebook repository
- * (New-Product-Development-Conjoint-Analysis). tests/engine.test.js checks the
- * analysis numbers against that notebook's outputs in sample-data/outputs/.
+ * It is a JavaScript port of the Python in the AI Insights for Success conjoint
+ * notebooks. tests/engine.test.js checks the numbers against a notebook's
+ * outputs in sample-data/outputs/.
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
@@ -247,21 +247,45 @@
     return bestScore >= 0.62 ? best : -1;
   }
 
+  const UNIT_SUFFIXES = [
+    [/[_\s](\$|usd|dollars?)$/i, "$", ""],
+    [/[_\s](£|gbp|pounds?)$/i, "£", ""],
+    [/[_\s](€|eur|euros?)$/i, "€", ""],
+    [/[_\s](%|percent|pct)$/i, "", "%"],
+    [/[_\s]days?$/i, "", " days"],
+    [/[_\s]hours?$/i, "", " hours"],
+    [/[_\s]weeks?$/i, "", " weeks"],
+    [/[_\s]months?$/i, "", " months"],
+    [/[_\s]years?$/i, "", " years"],
+    [/[_\s]inch(es)?$/i, "", " inches"],
+    [/[_\s]MP$/, "", " MP"],
+    [/[_\s]GB$/, "", " GB"],
+    [/[_\s]TB$/, "", " TB"],
+    [/[_\s]MB$/, "", " MB"],
+    [/[_\s]kg$/i, "", " kg"],
+    [/[_\s]mAh$/i, "", " mAh"],
+  ];
+
+  /** Turn a column name such as "Price_$" into a label and unit text for respondents. */
   function humanLabel(name) {
     let label = cleanHeader(name);
     let prefix = "";
     let suffix = "";
-    if (/[_\s]\$$/.test(label) || /[_\s](usd|dollars?)$/i.test(label)) {
-      prefix = "$";
-      label = label.replace(/[_\s](\$|usd|dollars?)$/i, "");
-    } else if (/[_\s]days?$/i.test(label)) {
-      suffix = " days";
-      label = label.replace(/[_\s]days?$/i, "");
-    } else if (/[_\s]%$/.test(label) || /[_\s](percent|pct)$/i.test(label)) {
-      suffix = "%";
-      label = label.replace(/[_\s](%|percent|pct)$/i, "");
+    for (const [pattern, before, after] of UNIT_SUFFIXES) {
+      if (pattern.test(label)) {
+        prefix = before;
+        suffix = after;
+        label = label.replace(pattern, "");
+        break;
+      }
+    }
+    // "Battery life_Up_to_Days" reads as "Up to 5 days".
+    if (/[_\s]up[_\s]to$/i.test(label)) {
+      prefix = "Up to " + prefix;
+      label = label.replace(/[_\s]up[_\s]to$/i, "");
     }
     label = label.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+    if (label) label = label.charAt(0).toUpperCase() + label.slice(1).replace(/ ([A-Z])(?=[a-z])/g, (m, c) => " " + c.toLowerCase());
     return { label: label || cleanHeader(name), prefix, suffix };
   }
 
@@ -383,10 +407,6 @@
       ["Parameter Name", "Parameter Type", "Level Number", "Levels Used"],
       features.map((f) => [f.name, f.kind, f.levels.length, f.levels.join(" | ")])
     );
-  }
-
-  function formatLevel(feature, level) {
-    return (feature.prefix || "") + level + (feature.suffix || "");
   }
 
   // ------------------------------------------------------ linear algebra ----
@@ -625,7 +645,7 @@
     const seed = options.seed === undefined ? 42 : options.seed;
     const starts = options.starts || 200;
     const maxIter = options.maxIter || 300;
-    const maxCandidates = options.maxCandidates || 4000;
+    const maxCandidates = options.maxCandidates || 8000;
 
     const nFull = fullFactorialSize(features);
     if (!(nFull <= 1e9)) {
@@ -1217,11 +1237,30 @@
       );
     }
 
+    // Attribute importance: how far each feature can move the outcome (range of
+    // its level effects), as a share of the total across features.
+    const ranges = features.map((feature, f) => Math.max.apply(null, coefficientOf[f]) - Math.min.apply(null, coefficientOf[f]));
+    const totalRange = ranges.reduce((sum, value) => sum + value, 0);
+    const importance = features
+      .map((feature, f) => {
+        const values = coefficientOf[f];
+        return {
+          feature: feature.name,
+          effect_range: ranges[f],
+          importance: totalRange > 0 ? ranges[f] / totalRange : 0,
+          importance_percent: totalRange > 0 ? (100 * ranges[f]) / totalRange : 0,
+          most_preferred_level: feature.levels[values.indexOf(Math.max.apply(null, values))],
+          least_preferred_level: feature.levels[values.indexOf(Math.min.apply(null, values))],
+        };
+      })
+      .sort((a, b) => b.importance - a.importance);
+
     return {
       features,
       design,
       alpha,
       topN,
+      importance,
       warnings,
       clustered,
       metrics,
@@ -1230,6 +1269,7 @@
       combinations,
       allCombinations,
       best: combinations[0],
+      intercept: beta[0],
       long,
       terms,
     };
@@ -1282,11 +1322,266 @@
       combinationHeader,
       combinationRows(result.combinations.slice(0, result.topN))
     );
+    const importanceKeys = Object.keys(result.importance[0]);
+    files["conjoint_attribute_importance.csv"] = toCSV(
+      importanceKeys,
+      result.importance.map((row) => importanceKeys.map((key) => row[key]))
+    );
     files["conjoint_optimum_combination_long.csv"] = toCSV(
       ["feature", "optimum_level", "predicted_probability_for_combination", "predicted_odds_for_combination"],
       names.map((name, f) => [name, result.best.levels[f], result.best.predicted_probability, result.best.predicted_odds])
     );
     return files;
+  }
+
+  // ------------------------------------------------- willingness to pay ----
+
+  /** Number features that look like a price: a currency sign, or price/fee/cost in the name. */
+  function priceFeatures(features) {
+    return features.filter(
+      (feature) =>
+        isNumericKind(feature.kind) &&
+        feature.levels.length >= 2 &&
+        (/[$£€]/.test((feature.prefix || "") + (feature.suffix || "") + feature.name) ||
+          /price|fee|cost|tariff|charge/i.test(feature.name + " " + (feature.label || "")))
+    );
+  }
+
+  /**
+   * Approximate willingness to pay. A straight line is fitted through the price
+   * feature's level effects to get the effect of one currency unit; each other
+   * level's effect is then divided by it. Returns {ok, reason, slope, rows}.
+   */
+  function willingnessToPay(result, priceFeatureName) {
+    const price = result.features.find((feature) => feature.name === priceFeatureName);
+    if (!price || !isNumericKind(price.kind)) return { ok: false, reason: "Choose a number feature that holds the price.", rows: [] };
+    const points = result.coefficients
+      .filter((row) => row.feature === price.name)
+      .map((row) => ({ x: Number(row.level), y: row.coefficient }));
+    const n = points.length;
+    const meanX = points.reduce((sum, p) => sum + p.x, 0) / n;
+    const meanY = points.reduce((sum, p) => sum + p.y, 0) / n;
+    let sxx = 0;
+    let sxy = 0;
+    points.forEach((p) => {
+      sxx += (p.x - meanX) * (p.x - meanX);
+      sxy += (p.x - meanX) * (p.y - meanY);
+    });
+    const slope = sxx > 0 ? sxy / sxx : 0;
+    if (!(slope < 0)) {
+      return {
+        ok: false,
+        slope,
+        reason:
+          "In these responses a higher price did not lower the chance of being chosen, so willingness to pay cannot be worked out. " +
+          "This usually means more responses are needed, or that this feature is not really the price.",
+        rows: [],
+      };
+    }
+    const perUnit = -slope;
+    const rows = result.coefficients
+      .filter((row) => row.feature !== price.name)
+      .map((row) => ({
+        feature: row.feature,
+        level: row.level,
+        reference_level: row.reference_level,
+        is_reference: row.is_reference,
+        coefficient: row.coefficient,
+        willingness_to_pay: row.coefficient / perUnit,
+        willingness_to_pay_ci_lower: row.is_reference ? NaN : row.ci_lower / perUnit,
+        willingness_to_pay_ci_upper: row.is_reference ? NaN : row.ci_upper / perUnit,
+        significant: row.significant,
+        price_feature: price.name,
+      }));
+    return { ok: true, reason: "", slope, priceFeature: price.name, rows };
+  }
+
+  function willingnessToPayCSV(wtp) {
+    const keys = [
+      "feature", "level", "reference_level", "is_reference", "coefficient", "willingness_to_pay",
+      "willingness_to_pay_ci_lower", "willingness_to_pay_ci_upper", "significant", "price_feature",
+    ];
+    return toCSV(keys, wtp.rows.map((row) => keys.map((key) => row[key])));
+  }
+
+  // ---------------------------------------------------------- scenarios ----
+
+  const SCENARIO_LABEL_COLUMNS = ["Phone Model", "Model", "Scenario", "Scenario Name", "Product", "Name"];
+
+  /**
+   * Read a Forecasting_Model_Spec.csv: one row per product scenario, one column
+   * per feature, plus an optional name column. Returns [{label, values}].
+   */
+  function parseScenarios(text, features) {
+    const rows = parseCSV(text);
+    if (rows.length < 2) throw new Error("The scenario file has no scenario rows.");
+    const header = rows[0].map(cleanHeader);
+    const columns = features.map((feature) => {
+      const index = header.indexOf(feature.name);
+      if (index < 0) throw new Error('The scenario file is missing a column for "' + feature.name + '".');
+      return index;
+    });
+    const labelColumn = header.findIndex((column) => SCENARIO_LABEL_COLUMNS.includes(column));
+    return rows.slice(1).map((row) => {
+      const values = {};
+      features.forEach((feature, f) => {
+        values[feature.name] = cleanHeader(row[columns[f]]);
+      });
+      return { label: labelColumn >= 0 ? cleanHeader(row[labelColumn]) : "", values };
+    });
+  }
+
+  function scenariosToCSV(features, scenarios) {
+    return toCSV(
+      ["Scenario"].concat(features.map((f) => f.name)),
+      scenarios.map((scenario) => [scenario.label || ""].concat(features.map((f) => scenario.values[f.name] || "")))
+    );
+  }
+
+  function isClose(a, b) {
+    return Math.abs(a - b) <= 1e-8 + 1e-5 * Math.abs(b);
+  }
+
+  function describeWeights(weights) {
+    if (weights.length === 1) return weights[0].level;
+    return weights.map((w) => w.level + " (" + w.weight.toFixed(3) + ")").join(" | ");
+  }
+
+  /**
+   * How one scenario value enters the model. Listed levels are used as they are.
+   * A number between two listed levels is interpolated between their effects; a
+   * number outside the listed range uses the nearest level. Categories must be
+   * ones the model has seen.
+   */
+  function scenarioValueWeights(value, feature) {
+    const original = cleanHeader(value);
+    const called = feature.label || feature.name;
+    if (original === "") throw new Error("Missing value for " + called + ".");
+
+    if (isNumericKind(feature.kind)) {
+      const number = Number(original);
+      if (!isFinite(number)) throw new Error(called + ' needs a number, found "' + original + '".');
+      const shown = String(Number.isInteger(number) ? number : Math.round(number * 1e6) / 1e6);
+      const pairs = feature.levels.map((level) => ({ value: Number(level), level })).sort((a, b) => a.value - b.value);
+      for (const pair of pairs) {
+        if (isClose(number, pair.value)) {
+          return { shown, weights: [{ level: pair.level, weight: 1 }], handling: "exact listed numeric value", note: "" };
+        }
+      }
+      const lowest = pairs[0];
+      const highest = pairs[pairs.length - 1];
+      if (number < lowest.value) {
+        return {
+          shown,
+          weights: [{ level: lowest.level, weight: 1 }],
+          handling: "nearest boundary numeric value",
+          note: feature.name + ": " + original + " is below the listed range; " + lowest.level + " used for prediction",
+        };
+      }
+      if (number > highest.value) {
+        return {
+          shown,
+          weights: [{ level: highest.level, weight: 1 }],
+          handling: "nearest boundary numeric value",
+          note: feature.name + ": " + original + " is above the listed range; " + highest.level + " used for prediction",
+        };
+      }
+      for (let i = 0; i < pairs.length - 1; i++) {
+        const lower = pairs[i];
+        const upper = pairs[i + 1];
+        if (lower.value <= number && number <= upper.value) {
+          const upperWeight = (number - lower.value) / (upper.value - lower.value);
+          return {
+            shown,
+            weights: [
+              { level: lower.level, weight: 1 - upperWeight },
+              { level: upper.level, weight: upperWeight },
+            ],
+            handling: "interpolated numeric value",
+            note: feature.name + ": " + original + " interpolated between " + lower.level + " and " + upper.level,
+          };
+        }
+      }
+    }
+
+    if (feature.levels.includes(original)) {
+      return { shown: original, weights: [{ level: original, weight: 1 }], handling: "exact listed categorical value", note: "" };
+    }
+    const match = feature.levels.find((level) => level.trim().toLowerCase() === original.toLowerCase());
+    if (match !== undefined) {
+      return {
+        shown: match,
+        weights: [{ level: match, weight: 1 }],
+        handling: "case-insensitive categorical match",
+        note: feature.name + ": " + original + " matched to listed category " + match,
+      };
+    }
+    throw new Error(
+      '"' + original + '" is not one of the options tested for ' + called + ". Use one of: " +
+        feature.levels.join(", ") + "."
+    );
+  }
+
+  /**
+   * Predict the purchase probability of each scenario from a fitted model
+   * (the object returned by analyze). A scenario that cannot be scored gets an
+   * `error` message instead of a probability.
+   */
+  function forecastScenarios(result, scenarios) {
+    const features = result.features;
+    const coefficient = new Map(result.coefficients.map((row) => [row.feature + "\u0000" + row.level, row.coefficient]));
+    const predictions = [];
+    const mapping = [];
+    scenarios.forEach((scenario, index) => {
+      const label = cleanHeader(scenario.label) || "Scenario " + (index + 1);
+      const entry = { scenario_id: index + 1, scenario_label: label, shown: [], probability: NaN, notes: [], error: "" };
+      let eta = result.intercept;
+      const rows = [];
+      try {
+        features.forEach((feature) => {
+          const original = scenario.values ? scenario.values[feature.name] : "";
+          const handled = scenarioValueWeights(original, feature);
+          handled.weights.forEach((w) => {
+            eta += w.weight * (coefficient.get(feature.name + "\u0000" + w.level) || 0);
+          });
+          entry.shown.push(handled.shown);
+          if (handled.note) entry.notes.push(handled.note);
+          rows.push({
+            scenario_id: index + 1,
+            scenario_label: label,
+            feature: feature.name,
+            original_value: cleanHeader(original),
+            value_shown_in_prediction_table: handled.shown,
+            model_input: describeWeights(handled.weights),
+            handling: handled.handling,
+            note: handled.note,
+          });
+        });
+        entry.probability = 1 / (1 + Math.exp(-eta));
+        rows.forEach((row) => mapping.push(row));
+      } catch (error) {
+        entry.error = error.message;
+      }
+      predictions.push(entry);
+    });
+    return { predictions, mapping };
+  }
+
+  /** The two scenario output files, as {filename: csv text}. Unscorable scenarios are left out. */
+  function scenarioFiles(result, forecast) {
+    const names = result.features.map((f) => f.name);
+    const scored = forecast.predictions.filter((p) => !p.error);
+    const mappingKeys = [
+      "scenario_id", "scenario_label", "feature", "original_value",
+      "value_shown_in_prediction_table", "model_input", "handling", "note",
+    ];
+    return {
+      "scenario_predictions.csv": toCSV(
+        ["scenario_id", "scenario_label"].concat(names, ["predicted_purchase_probability", "predicted_purchase_probability_percent"]),
+        scored.map((p) => [p.scenario_id, p.scenario_label].concat(p.shown, [p.probability, p.probability * 100]))
+      ),
+      "scenario_level_mapping.csv": toCSV(mappingKeys, forecast.mapping.map((row) => mappingKeys.map((key) => row[key]))),
+    };
   }
 
   // ---------------------------------------------------------------- zip ----
@@ -1371,7 +1666,6 @@
     templateToCSV,
     levelsUsedToCSV,
     humanLabel,
-    formatLevel,
     isNumericKind,
     normalizeLevel,
     fullFactorialSize,
@@ -1388,6 +1682,13 @@
     parseResponses,
     analyze,
     resultFiles,
+    priceFeatures,
+    willingnessToPay,
+    willingnessToPayCSV,
+    parseScenarios,
+    scenariosToCSV,
+    forecastScenarios,
+    scenarioFiles,
     makeZip,
     chi2SF,
     normalQuantile,

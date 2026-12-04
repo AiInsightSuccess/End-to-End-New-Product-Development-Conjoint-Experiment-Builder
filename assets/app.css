@@ -21,6 +21,16 @@
   --bad-soft: #fdecea;
   --pos: #257de0;
   --neg: #ec4647;
+  --head-a: #1d4ed8;
+  --head-b: #2563eb;
+  --blue-hover: #1b45c2;
+  --line-strong: #b8c8ea;
+  --field-line: #c7d3ea;
+  --selected: #dbe8ff;
+  --focus: rgba(37, 99, 235, 0.35);
+  --focus-soft: rgba(37, 99, 235, 0.2);
+  --focus-faint: rgba(37, 99, 235, 0.07);
+  --bar: #257de0;
   --radius: 16px;
   --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px rgba(29, 78, 216, 0.05);
   color-scheme: light;
@@ -71,7 +81,7 @@ a { color: var(--blue); }
 .card + .card { margin-top: 16px; }
 
 .card-head {
-  background: linear-gradient(90deg, var(--blue) 0%, var(--blue-2) 100%);
+  background: linear-gradient(90deg, var(--head-a) 0%, var(--head-b) 100%);
   color: #fff;
   padding: 14px 20px 16px;
   border-radius: var(--radius) var(--radius) 0 0;
@@ -103,13 +113,13 @@ a { color: var(--blue); }
   gap: 8px;
   white-space: nowrap;
 }
-.btn:hover { border-color: #b8c8ea; background: var(--blue-softer); }
+.btn:hover { border-color: var(--line-strong); background: var(--blue-softer); }
 .btn:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, .choice-cell:focus-visible {
-  outline: 3px solid rgba(37, 99, 235, 0.35);
+  outline: 3px solid var(--focus);
   outline-offset: 1px;
 }
 .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
-.btn.primary:hover { background: #1b45c2; }
+.btn.primary:hover { background: var(--blue-hover); border-color: var(--blue-hover); }
 .btn.small { padding: 6px 10px; font-size: 13px; border-radius: 8px; }
 .btn.danger { color: var(--bad); }
 .btn[disabled] { opacity: 0.5; cursor: not-allowed; }
@@ -125,7 +135,7 @@ input[type="text"], input[type="number"], textarea, select {
   font: inherit;
   color: var(--ink);
   background: #fff;
-  border: 1px solid #c7d3ea;
+  border: 1px solid var(--field-line);
   border-radius: 8px;
   padding: 8px 10px;
 }
@@ -208,7 +218,7 @@ table.grid.center td:first-child, table.grid.center thead th:first-child { text-
   color: var(--blue);
 }
 .steps .t { font-weight: 600; font-size: 13px; line-height: 1.25; }
-.steps li.active button { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18); }
+.steps li.active button { border-color: var(--blue); box-shadow: 0 0 0 2px var(--focus-soft); }
 .steps li.active .n { background: var(--blue); color: #fff; }
 .steps li.done .n { background: var(--good-soft); color: var(--good); }
 
@@ -221,7 +231,7 @@ table.grid.center td:first-child, table.grid.center thead th:first-child { text-
 /* Upload ----------------------------------------------------------------- */
 
 .drop {
-  border: 2px dashed #b8c8ea;
+  border: 2px dashed var(--line-strong);
   border-radius: 14px;
   background: var(--blue-softer);
   padding: 26px 18px;
@@ -253,14 +263,14 @@ table.grid.center td:first-child, table.grid.center thead th:first-child { text-
 .chart .gridline { stroke: #e8edf6; stroke-width: 1; }
 .chart .bar-pos { fill: var(--pos); }
 .chart .bar-neg { fill: var(--neg); }
-.chart .bar-plain { fill: var(--pos); }
+.chart .bar-plain { fill: var(--bar); }
 .chart .whisker { stroke: #334155; stroke-width: 1.25; opacity: 0.7; }
 .chart .threshold { stroke: var(--ink-2); stroke-width: 1.25; stroke-dasharray: 4 3; }
 .chart .hit { fill: transparent; }
-.chart .hit:hover { fill: rgba(37, 99, 235, 0.07); }
+.chart .hit:hover { fill: var(--focus-faint); }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--ink-2); margin-top: 8px; }
 .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 6px; }
-.inline-bar { display: inline-block; height: 10px; border-radius: 0 4px 4px 0; background: var(--pos); vertical-align: middle; margin-right: 8px; }
+.inline-bar { display: inline-block; height: 10px; border-radius: 0 4px 4px 0; background: var(--bar); vertical-align: middle; margin-right: 8px; }
 
 #tooltip {
   position: fixed;
@@ -301,7 +311,7 @@ table.grid.center td:first-child, table.grid.center thead th:first-child { text-
 .choice-table tbody tr:nth-child(even) td, .choice-table tbody tr:nth-child(even) th.feature { background: var(--stripe); }
 .choice-table tr.pick td, .choice-table tr.pick th.feature { background: var(--blue-soft) !important; border-bottom: 0; }
 .choice-table .choice-cell { cursor: pointer; }
-.choice-table td.selected, .choice-table thead th.selected { background: #dbe8ff !important; }
+.choice-table td.selected, .choice-table thead th.selected { background: var(--selected) !important; }
 .choice-table thead th.selected { box-shadow: inset 0 3px 0 var(--blue); }
 .choice-table input[type="radio"], .none-row input[type="radio"] { width: 20px; height: 20px; accent-color: var(--blue); cursor: pointer; margin: 0; }
 
@@ -317,7 +327,7 @@ table.grid.center td:first-child, table.grid.center thead th:first-child { text-
   background: var(--stripe);
   cursor: pointer;
 }
-.none-row.selected { background: #dbe8ff; border-color: #9db8f5; }
+.none-row.selected { background: var(--selected); border-color: var(--line-strong); }
 .none-row strong { display: block; font-size: 14px; }
 .none-row span { font-size: 13px; color: var(--ink-2); }
 
@@ -335,7 +345,7 @@ table.grid.center td:first-child, table.grid.center thead th:first-child { text-
   overflow: hidden;
 }
 .choice-card + .choice-card { margin-top: 10px; }
-.choice-card.selected { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25); }
+.choice-card.selected { border-color: var(--blue); box-shadow: 0 0 0 2px var(--focus-soft); }
 .choice-card-head {
   display: flex;
   justify-content: space-between;
@@ -344,7 +354,7 @@ table.grid.center td:first-child, table.grid.center thead th:first-child { text-
   background: var(--blue-soft);
   padding: 9px 12px;
 }
-.choice-card.selected .choice-card-head { background: #dbe8ff; }
+.choice-card.selected .choice-card-head { background: var(--selected); }
 .choice-card-head .letter { font-weight: 700; font-size: 15px; margin-right: 8px; }
 .choice-card-head .run { font-size: 11.5px; font-weight: 600; color: var(--muted); }
 .choice-card-head input { width: 22px; height: 22px; accent-color: var(--blue); margin: 0; }
@@ -368,7 +378,7 @@ table.grid.center td:first-child, table.grid.center thead th:first-child { text-
 
 .spinner {
   width: 18px; height: 18px; border-radius: 50%;
-  border: 3px solid #c9d8f7; border-top-color: var(--blue);
+  border: 3px solid var(--line-strong); border-top-color: var(--blue);
   animation: spin 0.8s linear infinite; display: inline-block; vertical-align: -4px; margin-right: 8px;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -382,3 +392,45 @@ table.wrap-head thead th { white-space: normal; overflow-wrap: anywhere; vertica
 
 .privacy-line { margin-top: 14px; text-align: center; }
 .example-strip { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; border: 1px solid var(--line); background: var(--blue-softer); border-radius: 12px; padding: 12px 14px; }
+
+/* Orange theme: the Sales Forecasting app and its questionnaires. */
+:root[data-theme="orange"] {
+  --page: #fff5ec;
+  --line: #f5cfa8;
+  --line-soft: #fbe7d3;
+  --ink: #431407;
+  --ink-2: #6b2a10;
+  --muted: #8a4a24;
+  --blue: #c2410c;
+  --blue-2: #ea580c;
+  --blue-soft: #fff0e1;
+  --blue-softer: #fff8f1;
+  --stripe: #fffaf5;
+  --head-a: #c2410c;
+  --head-b: #ea580c;
+  --blue-hover: #9a3412;
+  --line-strong: #eeb27c;
+  --field-line: #e6c09a;
+  --selected: #ffe0c2;
+  --focus: rgba(234, 88, 12, 0.4);
+  --focus-soft: rgba(234, 88, 12, 0.22);
+  --focus-faint: rgba(234, 88, 12, 0.08);
+  --bar: #f47230;
+  --shadow: 0 1px 2px rgba(67, 20, 7, 0.04), 0 4px 16px rgba(194, 65, 12, 0.07);
+}
+:root[data-theme="orange"] .badge.neutral { background: #f6ebe1; }
+:root[data-theme="orange"] .chart .axis { stroke: #e2c3a6; }
+:root[data-theme="orange"] .chart .gridline { stroke: #f6e6d6; }
+
+/* Printing the results (or saving them as a PDF). */
+@media print {
+  body { background: #fff; }
+  .wrap { max-width: none; padding: 0; }
+  .steps, #start-over, #open-tab, #my-experiments, #mode-banner, #tooltip, .btn, .no-print, .example-strip, input[type="file"], .linkbox { display: none !important; }
+  .card { box-shadow: none; }
+  .card-head { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .table-scroll { overflow: visible; }
+  .chart, .tiles, table.grid tr { break-inside: avoid; }
+  h3 { break-after: avoid; }
+  details > summary { list-style: none; }
+}

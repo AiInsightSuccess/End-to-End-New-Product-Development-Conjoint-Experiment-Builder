@@ -1,11 +1,14 @@
 /*
- * Conjoint Experiment Builder: the five-step creator app in index.html.
+ * Conjoint experiment builder: the step-by-step app in index.html.
+ * The same file runs both AI Insights for Success builders; each page sets
+ * what differs (theme, example, the extra forecast step) in window.CBC_APP.
  *
  *   1. Upload Feature_specs.csv
  *   2. Review and edit the generated Feature_template.csv
  *   3. Generate fractional_factorial_design.csv
  *   4. Create the experiment (questionnaire) link
  *   5. See the results
+ *   6. Forecast purchase probability for new product scenarios (forecasting app)
  */
 (function () {
   "use strict";
@@ -14,21 +17,20 @@
   const store = CBCStore;
   const $ = (id) => document.getElementById(id);
 
-  const SAMPLE_SPECS =
-    "Features,Features_Type,Level Number,Minimum,Maximum\n" +
-    "Monthly_membership_fee_$,Continuous,4,50,200\n" +
-    "Time_to_next_available_appointment_days,Discrete,3,3,14\n" +
-    "Out-of-pocket_cost_per_visit_$,Continuous,3,25,150\n" +
-    "Care_coordination_&_follow-up,Categorical,3,,\n" +
-    "Visit_access_options,Categorical,3,,\n" +
-    "Care_Provider_Facility,Categorical,2,,\n";
-
-  const SAMPLE_TEMPLATE =
-    "Monthly_membership_fee_$,Time_to_next_available_appointment_days,Out-of-pocket_cost_per_visit_$,Care_coordination_&_follow-up,Visit_access_options,Care_Provider_Facility\n" +
-    "200,3,25,No portal follow-up,Weekday daytime only,Hospital\n" +
-    "130,7,75,Portal for results and refills,Evening appointments available,Local clinic\n" +
-    "80,14,150,Care team follows up within 48 hours and coordinates referrals,Evening + weekend + telehealth available,\n" +
-    "50,,,,,\n";
+  // App settings. A page can override any of them with window.CBC_APP.
+  const APP = Object.assign(
+    {
+      storage: "cbc", // prefix for this app's saved draft and experiment list in the browser
+      sample: "npd", // which built-in example (window.CBC_SAMPLES[...]) this app uses
+      exampleId: "example", // survey.html?e=<exampleId> opens the example questionnaire
+      theme: "", // "" (blue) or "orange"
+      forecast: false, // adds step 6, Forecast
+      zipName: "conjoint_results.zip",
+      resultsIntro: "Which features and levels drive choice, and the combination respondents are most likely to choose.",
+    },
+    window.CBC_APP || {}
+  );
+  const SAMPLE = (window.CBC_SAMPLES || {})[APP.sample] || null;
 
   const BLANK_SPECS =
     "Features,Features_Type,Level Number,Minimum,Maximum\n" +
@@ -42,10 +44,11 @@
     "Experiment design",
     "Experiment link",
     "Results",
-  ];
+  ].concat(APP.forecast ? ["Forecast"] : []);
+  const STEP_COUNT = STEP_TITLES.length;
 
-  const DRAFT_KEY = "cbc.draft.v1";
-  const MINE_KEY = "cbc.myExperiments.v1";
+  const DRAFT_KEY = APP.storage + ".draft.v1";
+  const MINE_KEY = APP.storage + ".myExperiments.v1";
 
   function freshState() {
     return {
@@ -65,9 +68,13 @@
         question: CBCSurvey.DEFAULT_TEXT.question,
         allowNone: true,
         showRunId: true,
+        randomize: true,
+        priceFeature: "",
+        analysis: { alpha: 0.05, topN: 10, clusterSE: true },
       },
       experiment: null, // {id, adminToken, title}
       uploadedResponses: null, // wide responses from an uploaded Survey_response.csv
+      scenarios: null, // forecast scenarios: [{label, values: {feature name: text}}]
       viewOnly: false, // opened from a results link, or the built-in example
       example: false, // showing the built-in example with synthetic responses
     };
@@ -125,7 +132,7 @@
 
   function exampleSurveyUrl() {
     const url = new URL("survey.html", location.href);
-    url.search = "?e=example";
+    url.search = "?e=" + APP.exampleId;
     url.hash = "";
     return url.toString();
   }
@@ -245,7 +252,7 @@
   }
 
   function levelText(feature, level) {
-    return CBC.formatLevel(feature, level);
+    return CBCSurvey.formatLevel(feature, level);
   }
 
   function clip(text, max) {
@@ -262,7 +269,9 @@
       question: s.question.trim() || CBCSurvey.DEFAULT_TEXT.question,
       allowNone: Boolean(s.allowNone),
       showRunId: Boolean(s.showRunId),
+      randomize: Boolean(s.randomize),
       optionsPerQuestion: Number(s.optionsPerQuestion) || 4,
+      theme: APP.theme,
       features: state.features,
       design: state.design,
     };
@@ -279,6 +288,7 @@
       state.designInfo = null;
       state.designSource = "";
       state.settings.runs = null;
+      state.scenarios = null;
     }
     if (step <= 3) {
       state.experiment = null;
@@ -304,7 +314,7 @@
     if (step === 2) return Boolean(state.template) && !state.viewOnly;
     if (step === 3) return Boolean(state.features) && !state.viewOnly;
     if (step === 4) return Boolean(state.design) && !state.viewOnly;
-    return Boolean(state.design);
+    return Boolean(state.design); // results and forecast
   }
 
   function go(step) {
@@ -316,7 +326,7 @@
     render();
     window.scrollTo({ top: 0 });
     if (step === 3 && !state.design) generate();
-    if (step === 5) loadResults(false);
+    if (step >= 5) loadResults(false);
   }
 
   function defaultRuns() {
@@ -354,7 +364,7 @@
     renderSteps();
     const panel = $("panel");
     panel.textContent = "";
-    const view = [null, stepUpload, stepTemplate, stepDesign, stepLink, stepResults][state.step]();
+    const view = [null, stepUpload, stepTemplate, stepDesign, stepLink, stepResults, stepForecast][state.step]();
     panel.appendChild(view);
     renderMine();
   }
@@ -362,6 +372,7 @@
   function renderSteps() {
     const list = $("steps");
     list.textContent = "";
+    list.style.gridTemplateColumns = "repeat(" + STEP_COUNT + ", minmax(0, 1fr))";
     STEP_TITLES.forEach((title, index) => {
       const step = index + 1;
       const done = step < state.step && canOpen(step);
@@ -378,7 +389,7 @@
   function panelCard(step, title, subtitle, body) {
     return h("div", { class: "card" }, [
       h("div", { class: "card-head" }, [
-        h("div", { class: "kicker", text: "Step " + step + " of 5" }),
+        h("div", { class: "kicker", text: "Step " + step + " of " + STEP_COUNT }),
         h("h2", { text: title }),
         subtitle ? h("p", { text: subtitle }) : null,
       ]),
@@ -406,16 +417,26 @@
             fail(error);
           }
         }, "primary"),
-        h("button", {
+        SAMPLE ? h("button", {
           class: "btn",
           type: "button",
-          text: "Use the sample healthcare example",
+          text: SAMPLE.buttonLabel,
           onclick: () => {
-            loadSpecs(SAMPLE_SPECS, "Sample: healthcare membership plan", SAMPLE_TEMPLATE);
+            loadSpecs(SAMPLE.specsCsv, SAMPLE.sourceName, SAMPLE.templateCsv);
+            // Use the sample's respondent-friendly wording ("Price", "$", ...).
+            state.template.forEach((feature) => {
+              const worded = SAMPLE.config.features.find((item) => item.name === feature.name);
+              if (worded) {
+                feature.label = worded.label;
+                feature.prefix = worded.prefix;
+                feature.suffix = worded.suffix;
+              }
+            });
+            state.settings.intro = SAMPLE.config.intro;
             saveDraft();
             render();
           },
-        }),
+        }) : null,
       ]),
     ]);
     drop.addEventListener("dragover", (event) => {
@@ -451,15 +472,15 @@
         ])),
         h("div", { class: "row" }, [
           downloadButton("Download a starter Feature_specs.csv", "Feature_specs.csv", () => BLANK_SPECS),
-          downloadButton("Download the sample Feature_specs.csv", "Feature_specs.csv", () => SAMPLE_SPECS),
+          SAMPLE ? downloadButton("Download the sample Feature_specs.csv", "Feature_specs.csv", () => SAMPLE.specsCsv) : null,
         ]),
       ]),
     ]);
 
     const body = [];
-    if (window.CBC_SAMPLE) {
+    if (SAMPLE) {
       body.push(h("div", { class: "example-strip" }, [
-        h("span", null, [h("strong", { text: "New here? " }), "See a finished study first: a healthcare membership plan with 200 simulated respondents."]),
+        h("span", null, [h("strong", { text: "New here? " }), SAMPLE.teaser]),
         h("span", { class: "row" }, [
           h("a", { class: "btn small", href: exampleSurveyUrl(), target: "_blank", rel: "noopener", text: "Try the example questionnaire" }),
           h("button", { class: "btn small primary", type: "button", text: "See the example results", onclick: () => { location.hash = "example"; } }),
@@ -526,8 +547,11 @@
     const previewCells = [];
     function refreshPreview() {
       template.forEach((feature, f) => {
-        const sample = feature.levels.find((level) => String(level).trim() !== "") || "…";
-        previewCells[f].textContent = (feature.label || feature.name) + ": " + (feature.prefix || "") + sample + (feature.suffix || "");
+        const filled = feature.levels.map((level) => String(level).trim()).filter((level) => level !== "");
+        const shown = filled.length
+          ? CBCSurvey.formatLevel({ kind: feature.kind, levels: filled, prefix: feature.prefix, suffix: feature.suffix }, filled[0])
+          : "…";
+        previewCells[f].textContent = (feature.label || feature.name) + ": " + shown;
       });
     }
     const displayTable = h("table", { class: "grid compact" }, [
@@ -755,6 +779,7 @@
       ]),
       h("label", { class: "check" }, [bind("allowNone", h("input", { type: "checkbox", checked: s.allowNone }), true), h("span", { text: "Offer a “None of these” answer on every question" })]),
       h("label", { class: "check" }, [bind("showRunId", h("input", { type: "checkbox", checked: s.showRunId }), true), h("span", { text: "Show the Run ID under each choice" })]),
+      h("label", { class: "check" }, [bind("randomize", h("input", { type: "checkbox", checked: s.randomize }), true), h("span", { text: "Give each respondent the questions, and the choices within each question, in a different random order (recommended: it stops the order influencing the results)" })]),
     ]);
 
     const createButton = h("button", { class: "btn primary", type: "button", text: state.experiment ? "Create a new experiment link" : "Create experiment link" });
@@ -835,6 +860,15 @@
     return null;
   }
 
+  function analysisOptions() {
+    const saved = state.settings.analysis || {};
+    return {
+      alpha: [0.01, 0.05, 0.1].includes(Number(saved.alpha)) ? Number(saved.alpha) : 0.05,
+      topN: [5, 10, 20].includes(Number(saved.topN)) ? Number(saved.topN) : 10,
+      clusterSE: saved.clusterSE !== false,
+    };
+  }
+
   function runAnalysis() {
     transient.result = null;
     transient.resultError = "";
@@ -842,7 +876,7 @@
     const wide = currentWide();
     if (!wide || !wide.rows.length) return;
     try {
-      transient.result = CBC.analyze(state.features, state.design, wide);
+      transient.result = CBC.analyze(state.features, state.design, wide, analysisOptions());
     } catch (error) {
       transient.resultError = error.message;
       transient.resultWaiting = error.code === "TOO_FEW_RESPONDENTS";
@@ -883,9 +917,9 @@
 
     const toolbar = h("div", { class: "row spread" }, [
       h("div", null, [
-        h("h3", { text: state.example ? window.CBC_SAMPLE.name : state.experiment ? state.experiment.title : "Analyze a response file" }),
+        h("h3", { text: state.example ? SAMPLE.name : state.experiment ? state.experiment.title : "Analyze a response file" }),
         h("div", { class: "small muted", text: state.example
-          ? window.CBC_SAMPLE.note
+          ? SAMPLE.note
           : fromUpload
           ? count + " participants from your uploaded Survey_response.csv"
           : state.experiment
@@ -941,9 +975,9 @@
 
     body.push(navRow(
       state.viewOnly ? null : h("button", { class: "btn", type: "button", text: "Back", onclick: () => go(4) }),
-      null
+      APP.forecast && transient.result ? h("button", { class: "btn primary", type: "button", text: "Continue to forecast scenarios", onclick: () => go(6) }) : null
     ));
-    return panelCard(5, "Results", "Which features and levels drive choice, and the combination respondents are most likely to choose.", body);
+    return panelCard(5, "Results", APP.resultsIntro, body);
   }
 
   function renderResults(body, result, wide) {
@@ -982,7 +1016,12 @@
     const featureByName = new Map(features.map((f) => [f.name, f]));
     body.push(h("h3", { style: "margin-top:22px", text: "Which features matter" }));
     body.push(h("p", { class: "small muted", text: "A joint test for each feature. A p-value below " + result.alpha + " means the feature has a clear effect on choice; a shorter bar is stronger evidence." }));
-    body.push(h("div", { class: "chart" }, significanceChart(result, featureByName)));
+    body.push(chartBlock(significanceChart(result, featureByName), "conjoint_feature_p_values.png"));
+
+    // Attribute importance.
+    body.push(h("h3", { style: "margin-top:22px", text: "How much each feature matters" }));
+    body.push(h("p", { class: "small muted", text: "Each feature's share of the total influence on choice: the gap between its most and least preferred level, compared across features." }));
+    body.push(chartBlock(importanceChart(result, featureByName), "conjoint_attribute_importance.png"));
     body.push(h("details", null, [
       h("summary", { style: "cursor:pointer;font-weight:600", text: "Show as a table" }),
       h("div", { class: "table-scroll", style: "margin-top:10px" }, h("table", { class: "grid compact" }, [
@@ -1000,7 +1039,7 @@
     // Coefficients.
     body.push(h("h3", { style: "margin-top:22px", text: "How each level changes the chance of being chosen" }));
     body.push(h("p", { class: "small muted", text: "Each bar compares a level with the first (reference) level of its feature. Bars to the right make a profile more likely to be chosen, bars to the left less likely. Thin lines show the 95% confidence interval." }));
-    body.push(h("div", { class: "chart" }, coefficientChart(result)));
+    body.push(chartBlock(coefficientChart(result), "conjoint_coefficients_by_feature.png"));
     body.push(h("div", { class: "legend" }, [
       h("span", null, [h("i", { style: "background:var(--pos)" }), "More likely to be chosen than the reference level"]),
       h("span", null, [h("i", { style: "background:var(--neg)" }), "Less likely"]),
@@ -1039,9 +1078,78 @@
       ])));
     }
 
+    // Willingness to pay.
+    const prices = CBC.priceFeatures(features);
+    let wtp = null;
+    if (prices.length) {
+      const chosen = prices.find((f) => f.name === state.settings.priceFeature) || prices[0];
+      wtp = CBC.willingnessToPay(result, chosen.name);
+      const money = (value) => (value < 0 ? "−" : "+") + levelText(chosen, String(Math.round(Math.abs(value))));
+      const tested = Number(chosen.levels[chosen.levels.length - 1]) - Number(chosen.levels[0]);
+      body.push(h("h3", { style: "margin-top:22px", text: "What each level is worth (approximate willingness to pay)" }));
+      if (prices.length > 1) {
+        const pick = h("select", { style: "max-width:320px", "aria-label": "Price feature" }, prices.map((f) => h("option", { value: f.name, selected: f.name === chosen.name, text: featureLabel(f) })));
+        pick.addEventListener("change", () => {
+          state.settings.priceFeature = pick.value;
+          if (!state.viewOnly) saveDraft();
+          render();
+        });
+        body.push(h("label", { class: "field" }, [h("span", { text: "Measure value against" }), pick]));
+      }
+      if (!wtp.ok) {
+        body.push(notice("", wtp.reason));
+      } else {
+        body.push(h("p", { class: "small muted", text:
+          "How much more of “" + featureLabel(chosen) + "” the average respondent would accept to get this level instead of the reference level " +
+          "(a minus sign means they would need that much less). It assumes price affects choice in a straight line across the prices tested, so treat it as a guide." }));
+        body.push(h("div", { class: "table-scroll" }, h("table", { class: "grid compact" }, [
+          h("thead", null, h("tr", null, ["Feature", "Level", "Compared with", "Worth"].map((t, i) => h("th", { class: i === 3 ? "num" : null, text: t })))),
+          h("tbody", null, wtp.rows.filter((row) => !row.is_reference).map((row) => {
+            const feature = featureByName.get(row.feature);
+            const beyond = Math.abs(row.willingness_to_pay) > tested;
+            return h("tr", null, [
+              h("td", { text: featureLabel(feature) }),
+              h("td", { text: levelText(feature, row.level) }),
+              h("td", { class: "muted", text: levelText(feature, row.reference_level) }),
+              h("td", { class: "num nowrap" }, [
+                h("strong", { text: money(row.willingness_to_pay) + (row.significant ? " ★" : "") }),
+                beyond ? h("div", { class: "small muted", text: "beyond the prices tested" }) : null,
+              ]),
+            ]);
+          })),
+        ])));
+        body.push(h("p", { class: "small muted", text: "★ the level's effect is significant at " + pct(result.alpha, 0) + ". Amounts larger than the range of prices tested are extrapolations." }));
+      }
+    }
+
+    // Analysis settings.
+    const options = analysisOptions();
+    const setOption = (key, value) => {
+      state.settings.analysis = Object.assign({}, options, { [key]: value });
+      if (!state.viewOnly) saveDraft();
+      runAnalysis();
+      render();
+    };
+    const optionSelect = (key, choices, format) => {
+      const select = h("select", null, choices.map((value) => h("option", { value: String(value), selected: value === options[key], text: format(value) })));
+      select.addEventListener("change", () => setOption(key, Number(select.value)));
+      return select;
+    };
+    const clusterBox = h("input", { type: "checkbox", checked: options.clusterSE });
+    clusterBox.addEventListener("change", () => setOption("clusterSE", clusterBox.checked));
+    body.push(h("details", { class: "no-print", style: "margin-top:22px" }, [
+      h("summary", { style: "cursor:pointer;font-weight:600", text: "Analysis settings" }),
+      h("div", { class: "form-grid", style: "margin-top:10px" }, [
+        h("label", { class: "field" }, [h("span", { text: "Significance level" }), optionSelect("alpha", [0.01, 0.05, 0.1], (v) => pct(v, 0) + (v === 0.05 ? " (standard)" : ""))]),
+        h("label", { class: "field" }, [h("span", { text: "Top combinations to list" }), optionSelect("topN", [5, 10, 20], (v) => String(v))]),
+        h("label", { class: "check", style: "align-self:end" }, [clusterBox, h("span", { text: "Allow for each respondent answering several questions (clustered standard errors, recommended)" })]),
+      ]),
+    ]));
+
     // Downloads.
     const files = () => {
       const all = CBC.resultFiles(result, wide);
+      if (wtp && wtp.ok) all["conjoint_willingness_to_pay.csv"] = CBC.willingnessToPayCSV(wtp);
       all["fractional_factorial_design.csv"] = CBC.designToCSV(features, result.design);
       all["levels_used.csv"] = CBC.levelsUsedToCSV(features);
       return all;
@@ -1049,13 +1157,202 @@
     const names = Object.keys(files());
     body.push(h("h3", { style: "margin-top:22px", text: "Download the results" }));
     body.push(h("div", { class: "row" }, [
-      h("button", { class: "btn primary", type: "button", text: "Download everything (.zip)", onclick: () => download("conjoint_results.zip", CBC.makeZip(files())) }),
+      h("button", { class: "btn primary", type: "button", text: "Download everything (.zip)", onclick: () => download(APP.zipName, CBC.makeZip(files())) }),
+      h("button", { class: "btn", type: "button", text: "Print or save as PDF", onclick: () => window.print() }),
     ]));
     body.push(h("details", null, [
       h("summary", { style: "cursor:pointer;font-weight:600", text: "Individual files (" + names.length + ")" }),
       h("div", { class: "row", style: "margin-top:10px" }, names.map((name) => downloadButton(name, name, () => files()[name]))),
     ]));
-    body.push(h("p", { class: "small muted", text: "These are the same files the Python notebook produces" + (result.clustered ? ", using a logistic regression with standard errors clustered by respondent." : ".") }));
+    body.push(h("p", { class: "small muted", text: "The files follow the Python notebook's layout, with attribute importance and willingness to pay added" + (result.clustered ? ". The model is a logistic regression with standard errors clustered by respondent." : ". The model is a logistic regression.") }));
+  }
+
+  // Step 6 ------------------------------------------------------------------
+
+  function defaultScenarios(result) {
+    if (SAMPLE && SAMPLE.scenariosCsv && state.specsSource === SAMPLE.sourceName) {
+      try {
+        return CBC.parseScenarios(SAMPLE.scenariosCsv, state.features);
+      } catch (error) {
+        /* the sample levels were edited: fall through to the generic default */
+      }
+    }
+    const values = {};
+    state.features.forEach((feature, f) => {
+      values[feature.name] = result.best.levels[f];
+    });
+    return [{ label: "", values }];
+  }
+
+  function stepForecast() {
+    const features = state.features;
+    const result = transient.result;
+    const back = h("button", { class: "btn", type: "button", text: "Back to results", onclick: () => go(5) });
+    const title = "Forecast product scenarios";
+    const subtitle = "Describe the products you are considering. For each one, the model predicts how likely a respondent is to choose it.";
+
+    if (transient.busy) {
+      return panelCard(6, title, subtitle, [h("div", null, [h("span", { class: "spinner" }), "Loading responses\u2026"])]);
+    }
+    if (!result) {
+      return panelCard(6, title, subtitle, [
+        notice("", transient.resultError || "Forecasts are built on the survey results. Collect responses, or upload a Survey_response.csv in the Results step, then come back here."),
+        navRow(back, null),
+      ]);
+    }
+    if (!state.scenarios || !state.scenarios.length) state.scenarios = defaultScenarios(result);
+    const scenarios = state.scenarios;
+    const keep = () => {
+      if (!state.viewOnly) saveDraft();
+    };
+
+    const outputs = []; // per scenario: the cell that shows its probability
+    const notesBox = h("div");
+    let forecast = null;
+
+    function refresh() {
+      forecast = CBC.forecastScenarios(result, scenarios);
+      const scored = forecast.predictions.filter((p) => !p.error);
+      const top = Math.max.apply(null, scored.map((p) => p.probability).concat([0.0001]));
+      forecast.predictions.forEach((prediction, index) => {
+        const cell = outputs[index];
+        cell.textContent = "";
+        if (prediction.error) {
+          cell.appendChild(h("span", { class: "small", style: "color:var(--bad);white-space:normal", text: prediction.error }));
+        } else {
+          cell.appendChild(h("span", { class: "inline-bar", style: "width:" + Math.max(3, Math.round((120 * prediction.probability) / top)) + "px" }));
+          cell.appendChild(h("strong", { class: "num", text: pct(prediction.probability) }));
+        }
+      });
+      // Notes come back as "Price_$: 700 interpolated ..."; show the respondent-facing feature name instead.
+      const friendly = (note) => {
+        const feature = features.find((f) => note.indexOf(f.name + ": ") === 0);
+        return feature ? featureLabel(feature) + " " + note.slice(feature.name.length + 2) : note;
+      };
+      const notes = [];
+      forecast.predictions.forEach((p) => p.notes.forEach((note) => notes.push(p.scenario_label + ": " + friendly(note))));
+      notesBox.textContent = "";
+      if (notes.length) {
+        notesBox.appendChild(h("div", { class: "notice" }, [
+          h("strong", { text: "How some values were handled" }),
+          h("ul", { style: "margin:6px 0 0;padding-left:18px" }, notes.map((note) => h("li", { text: note }))),
+        ]));
+      }
+      keep();
+    }
+
+    function redraw() {
+      keep();
+      render();
+    }
+
+    const head = h("tr", null, [h("th", { text: "Scenario" })].concat(
+      features.map((feature) => {
+        const numeric = CBC.isNumericKind(feature.kind);
+        const unit = (feature.suffix || "").trim() || (feature.prefix || "").trim();
+        return h("th", null, [
+          h("div", { text: featureLabel(feature) + (numeric && unit ? " (" + unit + ")" : "") }),
+          numeric ? h("div", { class: "small muted", style: "font-weight:400", text: "tested " + feature.levels[0] + " to " + feature.levels[feature.levels.length - 1] }) : null,
+        ]);
+      }),
+      [h("th", { text: "Predicted purchase probability" }), h("th", { text: "" })]
+    ));
+
+    const rows = scenarios.map((scenario, index) => {
+      const name = h("input", { type: "text", value: scenario.label || "", placeholder: "Scenario " + (index + 1), style: "min-width:104px", "aria-label": "Scenario " + (index + 1) + " name" });
+      name.addEventListener("input", () => {
+        scenario.label = name.value;
+        refresh();
+      });
+      const cells = features.map((feature) => {
+        const current = scenario.values[feature.name] === undefined ? "" : String(scenario.values[feature.name]);
+        let control;
+        if (CBC.isNumericKind(feature.kind)) {
+          control = h("input", { type: "text", inputmode: "decimal", value: current, style: "min-width:58px;width:100%", "aria-label": featureLabel(feature) });
+          control.addEventListener("input", () => {
+            scenario.values[feature.name] = control.value;
+            refresh();
+          });
+        } else {
+          const known = feature.levels.includes(current);
+          control = h("select", { style: "min-width:84px", "aria-label": featureLabel(feature) },
+            (known ? [] : [h("option", { value: current, selected: true, text: current === "" ? "Choose\u2026" : current + " (not tested)" })]).concat(
+              feature.levels.map((level) => h("option", { value: level, selected: level === current, text: level }))
+            ));
+          control.addEventListener("change", () => {
+            scenario.values[feature.name] = control.value;
+            refresh();
+          });
+        }
+        return h("td", null, control);
+      });
+      const output = h("td", { class: "nowrap" });
+      outputs.push(output);
+      const remove = h("button", {
+        class: "btn small",
+        type: "button",
+        text: "✕",
+        title: "Remove this scenario",
+        disabled: scenarios.length < 2,
+        "aria-label": "Remove scenario " + (index + 1),
+        onclick: () => {
+          scenarios.splice(index, 1);
+          redraw();
+        },
+      });
+      return h("tr", null, [h("td", null, name)].concat(cells, [output, h("td", null, remove)]));
+    });
+
+    const table = h("table", { class: "grid compact wrap-head" }, [h("thead", null, head), h("tbody", null, rows)]);
+    refresh();
+
+    const body = [];
+    if (state.example) {
+      body.push(h("div", { class: "example-strip" }, [
+        h("span", null, [h("span", { class: "badge", text: "Example" }), " Change any value below to see the prediction move. The responses behind it are simulated."]),
+        h("button", { class: "btn small primary", type: "button", text: "Start your own experiment", onclick: startOver }),
+      ]));
+    }
+    body.push(
+      h("div", { class: "table-scroll" }, table),
+      h("div", { class: "row" }, [
+        h("button", {
+          class: "btn",
+          type: "button",
+          text: "Add scenario",
+          onclick: () => {
+            const last = scenarios[scenarios.length - 1];
+            scenarios.push({ label: "", values: Object.assign({}, last.values) });
+            redraw();
+          },
+        }),
+        filePicker("Upload Forecasting_Model_Spec.csv", (text) => {
+          try {
+            const uploaded = CBC.parseScenarios(text, features);
+            if (uploaded.length > 200) throw new Error("Please keep the scenario file to 200 rows or fewer.");
+            state.scenarios = uploaded;
+            transient.error = "";
+            redraw();
+          } catch (error) {
+            fail(error);
+          }
+        }),
+      ]),
+      notesBox,
+      h("p", { class: "small muted", text:
+        "Purchase probability is the model's estimate of how likely a respondent is to choose this product when it is offered, " +
+        "based on the survey answers. It is a stated-preference estimate, not a sales volume: turning it into unit sales needs " +
+        "assumptions about market size, awareness and availability. A number between two tested levels is interpolated between " +
+        "them; a number outside the tested range is treated as the nearest tested level." }),
+      h("h3", { style: "margin-top:18px", text: "Download the forecast" }),
+      h("div", { class: "row" }, [
+        h("button", { class: "btn primary", type: "button", text: "Download predictions (CSV)", onclick: () => download("scenario_predictions.csv", CBC.scenarioFiles(result, forecast)["scenario_predictions.csv"]) }),
+        downloadButton("Download how values were handled (CSV)", "scenario_level_mapping.csv", () => CBC.scenarioFiles(result, forecast)["scenario_level_mapping.csv"]),
+        downloadButton("Download these scenarios (CSV)", "Forecasting_Model_Spec.csv", () => CBC.scenariosToCSV(features, scenarios)),
+      ]),
+      navRow(back, null)
+    );
+    return panelCard(6, title, subtitle, body);
   }
 
   // -------------------------------------------------------------- charts ----
@@ -1155,6 +1452,83 @@
     return svg;
   }
 
+  function importanceChart(result, featureByName) {
+    const width = 960;
+    const labelWidth = 330;
+    const plotLeft = labelWidth + 12;
+    const plotRight = width - 90;
+    const rowHeight = 30;
+    const rows = result.importance;
+    const height = 8 + rows.length * rowHeight + 26;
+    const top = Math.max(0.01, rows[0].importance);
+    const limit = Math.min(1, Math.ceil(top * 10) / 10);
+    const scale = (share) => plotLeft + (share / limit) * (plotRight - plotLeft);
+    const svg = svgEl("svg", { viewBox: "0 0 " + width + " " + height, role: "img", "aria-label": "Share of influence on choice for each feature" });
+    for (let tick = 0; tick <= limit + 1e-9; tick += limit / 4) {
+      svg.appendChild(svgEl("line", { class: tick === 0 ? "axis" : "gridline", x1: scale(tick), x2: scale(tick), y1: 4, y2: height - 24 }));
+      svg.appendChild(svgEl("text", { x: scale(tick), y: height - 8, "text-anchor": "middle" }, Math.round(tick * 100) + "%"));
+    }
+    rows.forEach((row, index) => {
+      const y = 8 + index * rowHeight;
+      const mid = y + rowHeight / 2;
+      const feature = featureByName.get(row.feature);
+      svg.appendChild(svgEl("text", { x: labelWidth, y: mid + 4, "text-anchor": "end" }, clip(featureLabel(feature), 46)));
+      svg.appendChild(svgEl("path", { class: "bar-plain", d: barPath(plotLeft, Math.max(scale(row.importance), plotLeft + 2), mid - 7, 14) }));
+      svg.appendChild(svgEl("text", { class: "value", x: scale(row.importance) + 8, y: mid + 4 }, pct(row.importance, 0)));
+      const hit = svgEl("rect", { class: "hit", x: 0, y, width, height: rowHeight });
+      hit.setAttribute("data-tip", featureLabel(feature) + "\n" + pct(row.importance) + " of the total influence on choice\nMost preferred: " + levelText(feature, row.most_preferred_level) + "\nLeast preferred: " + levelText(feature, row.least_preferred_level));
+      svg.appendChild(hit);
+    });
+    return svg;
+  }
+
+  /** Save an on-screen SVG chart as a PNG image (styles are copied in first). */
+  function downloadChart(svg, filename) {
+    const box = svg.viewBox.baseVal;
+    const copy = svg.cloneNode(true);
+    const originals = svg.querySelectorAll("*");
+    const copies = copy.querySelectorAll("*");
+    const properties = ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "font-family", "font-size", "font-weight", "paint-order", "stroke-linejoin"];
+    originals.forEach((node, index) => {
+      const style = getComputedStyle(node);
+      copies[index].setAttribute("style", properties.map((name) => name + ":" + style.getPropertyValue(name)).join(";"));
+    });
+    copy.querySelectorAll(".hit").forEach((node) => node.remove());
+    copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    copy.setAttribute("width", box.width);
+    copy.setAttribute("height", box.height);
+    const background = svgEl("rect", { x: 0, y: 0, width: box.width, height: box.height, fill: "#ffffff" });
+    copy.insertBefore(background, copy.firstChild);
+    const image = new Image();
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)], { type: "image/svg+xml;charset=utf-8" }));
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = box.width * 2;
+      canvas.height = box.height * 2;
+      canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      canvas.toBlob((blob) => {
+        const link = h("a", { href: URL.createObjectURL(blob), download: filename });
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }, "image/png");
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      fail(new Error("The chart image could not be created in this browser."));
+    };
+    image.src = url;
+  }
+
+  function chartBlock(svg, filename) {
+    return h("div", null, [
+      h("div", { class: "chart" }, svg),
+      h("div", { class: "no-print", style: "text-align:right;margin-top:4px" },
+        h("button", { class: "btn small", type: "button", text: "Download chart (PNG)", onclick: () => downloadChart(svg, filename) })),
+    ]);
+  }
+
   function significanceChart(result, featureByName) {
     const width = 960;
     const labelWidth = 330;
@@ -1178,7 +1552,10 @@
       const p = known ? row.p_value : 0;
       svg.appendChild(svgEl("text", { x: labelWidth, y: mid + 4, "text-anchor": "end", style: row.significant ? "font-weight:700" : "" }, clip(featureLabel(feature), 46)));
       if (known) svg.appendChild(svgEl("path", { class: "bar-plain", d: barPath(plotLeft, Math.max(scale(p), plotLeft + 2), mid - 7, 14) }));
-      svg.appendChild(svgEl("text", { class: "value", x: scale(p) + 8, y: mid + 4 }, known ? "p = " + fmtP(row.p_value) + (row.significant ? " ★ significant" : "") : "not enough data"));
+      // Keep the label clear of the dashed threshold line when the bar ends near it.
+      const labelX = Math.abs(scale(p) - scale(result.alpha)) < 14 || scale(p) < scale(result.alpha) ? Math.max(scale(p), scale(result.alpha)) + 10 : scale(p) + 8;
+      const pText = row.p_value < 0.001 ? "p < 0.001" : "p = " + fmtP(row.p_value);
+      svg.appendChild(svgEl("text", { class: "value", x: labelX, y: mid + 4 }, known ? pText + (row.significant ? " ★ significant" : "") : "not enough data"));
       const hit = svgEl("rect", { class: "hit", x: 0, y, width, height: rowHeight });
       hit.setAttribute("data-tip", featureLabel(feature) + "\np-value " + fmtP(row.p_value) + "\nWald chi-square " + fmt(row.wald_chi_square, 2) + " on " + row.degrees_of_freedom + " df\n" + (row.significant ? "Clear effect on choice" : "No clear effect on choice yet"));
       svg.appendChild(hit);
@@ -1307,8 +1684,8 @@
   }
 
   function openExample() {
-    if (!window.CBC_SAMPLE) return;
-    const sample = window.CBC_SAMPLE;
+    if (!SAMPLE) return;
+    const sample = SAMPLE;
     state = freshState();
     transient = { error: "", busy: false, responses: null, result: null, resultError: "", loadedAt: null };
     state.viewOnly = true;
@@ -1318,6 +1695,7 @@
     state.design = sample.config.design;
     state.settings.optionsPerQuestion = sample.config.optionsPerQuestion;
     state.uploadedResponses = CBC.parseResponses(sample.responsesCsv);
+    if (sample.scenariosCsv) state.scenarios = CBC.parseScenarios(sample.scenariosCsv, state.features);
     runAnalysis();
     render();
     window.scrollTo({ top: 0 });
@@ -1361,7 +1739,7 @@
       openResultsLink(decodeURIComponent(match[1]), decodeURIComponent(match[2]));
       return;
     }
-    if (location.hash === "#example" && window.CBC_SAMPLE) {
+    if (location.hash === "#example" && SAMPLE) {
       openExample();
       return;
     }
@@ -1373,7 +1751,7 @@
     }
     render();
     if (state.step === 3 && !state.design) generate();
-    if (state.step === 5) loadResults(true);
+    if (state.step >= 5) loadResults(true);
   }
 
   window.addEventListener("hashchange", () => {

@@ -106,7 +106,7 @@ test("analysis matches the Python outputs", () => {
   const files = CBC.resultFiles(result, wide);
   assert.equal(files["conjoint_model_dataset.csv"].trim(), read("outputs/conjoint_model_dataset.csv").trim());
   assert.equal(files["conjoint_encoded_dataset.csv"].trim(), read("outputs/conjoint_encoded_dataset.csv").trim());
-  assert.equal(Object.keys(files).length, 11);
+  assert.equal(Object.keys(files).length, 12);
 });
 
 test("survey answers convert to the wide response layout", () => {
@@ -146,13 +146,51 @@ test("zip writer produces a readable archive header", () => {
 test("built-in example bundle is in step with sample-data", () => {
   const sandbox = {};
   new Function("window", fs.readFileSync(path.join(root, "..", "assets", "sample-example.js"), "utf8"))(sandbox);
-  const sample = sandbox.CBC_SAMPLE;
+  const sample = sandbox.CBC_SAMPLES.npd;
+  assert.equal(sample.specsCsv.trim(), read("Feature_specs.csv").replace(/^\uFEFF/, "").trim());
   const design = CBC.parseDesign(read("fractional_factorial_design.csv"), features);
   assert.deepEqual(sample.config.design, design.sort((a, b) => a.run_id - b.run_id));
   assert.deepEqual(sample.config.features.map((f) => [f.name, f.levels]), features.map((f) => [f.name, f.levels]));
+  // The example's responses are the simulated, realistic set (scripts/make-example-data.js).
   const wide = CBC.parseResponses(sample.responsesCsv);
-  assert.deepEqual(wide, CBC.parseResponses(read("Survey_response.csv")));
+  assert.deepEqual(wide, CBC.parseResponses(read("example/Survey_response.csv")));
+  assert.equal(wide.rows.length, 200);
+  for (const row of wide.rows) {
+    for (let q = 0; q < 36; q += 4) assert.ok(row.values.slice(q, q + 4).reduce((a, b) => a + b, 0) <= 1, "one choice per question");
+  }
   const result = CBC.analyze(sample.config.features, sample.config.design, wide);
-  const metrics = table("outputs/conjoint_model_metrics.csv")[0];
-  close(result.metrics.mcfadden_pseudo_r2, Number(metrics.mcfadden_pseudo_r2), 1e-7, "example pseudo R2");
+  assert.deepEqual(result.best.levels.slice(0, 3), ["50", "3", "25"], "lowest fee, shortest wait and lowest visit cost come out best");
+  assert.ok(result.metrics.likelihood_ratio_p_value < 0.001);
+});
+
+test("attribute importance and willingness to pay", () => {
+  const sandbox = {};
+  new Function("window", fs.readFileSync(path.join(root, "..", "assets", "sample-example.js"), "utf8"))(sandbox);
+  const sample = sandbox.CBC_SAMPLES.npd;
+  const result = CBC.analyze(sample.config.features, sample.config.design, CBC.parseResponses(sample.responsesCsv));
+  close(result.importance.reduce((sum, row) => sum + row.importance_percent, 0), 100, 1e-9, "importance adds up to 100%");
+  assert.ok(result.importance[0].importance >= result.importance[1].importance);
+  assert.deepEqual(CBC.priceFeatures(sample.config.features).map((f) => f.label), ["Monthly fee", "Cost per visit"]);
+  const wtp = CBC.willingnessToPay(result, "Monthly_membership_fee_$");
+  assert.equal(wtp.ok, true);
+  assert.ok(wtp.rows.every((row) => row.feature !== "Monthly_membership_fee_$"));
+  const team = wtp.rows.find((row) => row.level.startsWith("Care team"));
+  const coefficient = result.coefficients.find((row) => row.level.startsWith("Care team")).coefficient;
+  close(team.willingness_to_pay, coefficient / -wtp.slope, 1e-9, "wtp is effect / price effect per unit");
+  assert.ok(team.willingness_to_pay > 0);
+  assert.ok(CBC.resultFiles(result)["conjoint_attribute_importance.csv"].startsWith("feature,effect_range,importance,"));
+
+  // The notebook's original sample is close to random: price does not lower choice there.
+  const original = CBC.analyze(features, CBC.parseDesign(read("fractional_factorial_design.csv"), features), CBC.parseResponses(read("Survey_response.csv")));
+  assert.equal(CBC.willingnessToPay(original, "Monthly_membership_fee_$").ok, false);
+  assert.equal(CBC.willingnessToPay(result, "Visit_access_options").ok, false);
+});
+
+test("level wording for respondents", () => {
+  const { formatLevel } = require("../assets/cbc-survey.js").CBCSurvey;
+  assert.equal(formatLevel({ kind: "continuous", levels: ["50", "80"], prefix: "$", suffix: "" }, "80"), "$80");
+  assert.equal(formatLevel({ kind: "discrete", levels: ["3", "7", "14"], prefix: "", suffix: " days" }, "7"), "7 days");
+  assert.equal(formatLevel({ kind: "discrete", levels: ["1", "7"], prefix: "", suffix: " days" }, "1"), "1 day");
+  assert.equal(formatLevel({ kind: "discrete", levels: ["5", "6.1"], prefix: "", suffix: " inches" }, "5"), "5.0 inches");
+  assert.equal(formatLevel({ levels: ["3", "7"], prefix: "", suffix: " days" }, "7"), "7 days", "older saved experiments without a kind");
 });
