@@ -1,11 +1,12 @@
-// Creates the responses behind the built-in live example:
-//   sample-data/example/Survey_response.csv
+// Creates the sample responses, used by the built-in live example and by the
+// Python notebook's download:
+//   sample-data/Survey_response.csv
 //
 // 200 made-up respondents answer the sample questionnaire (9 questions, 4 plans
 // each, or "none of these"). Each has their own version of sensible preferences:
 // lower fees, shorter waits, lower visit costs, more follow-up and more access
-// are better. The file in sample-data/Survey_response.csv is different: it is
-// the notebook's original sample, kept so the tests can compare with the notebook.
+// are better. After changing this file, re-run the notebook on the new responses
+// and copy its outputs into sample-data/outputs/, so the tests keep comparing like with like.
 //
 // Run with:  node scripts/make-example-data.js   (same output every time)
 const fs = require("node:fs");
@@ -82,6 +83,5 @@ for (let r = 0; r < RESPONDENTS; r++) {
   );
 }
 
-fs.mkdirSync(path.join(root, "example"), { recursive: true });
-fs.writeFileSync(path.join(root, "example", "Survey_response.csv"), CBC.wideToCSV(CBC.answersToWide(design, answerSets)));
-console.log("wrote sample-data/example/Survey_response.csv for", RESPONDENTS, "simulated respondents");
+fs.writeFileSync(path.join(root, "Survey_response.csv"), CBC.wideToCSV(CBC.answersToWide(design, answerSets)));
+console.log("wrote sample-data/Survey_response.csv for", RESPONDENTS, "simulated respondents");

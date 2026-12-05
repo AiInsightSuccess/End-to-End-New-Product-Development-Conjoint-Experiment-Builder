@@ -151,9 +151,9 @@ test("built-in example bundle is in step with sample-data", () => {
   const design = CBC.parseDesign(read("fractional_factorial_design.csv"), features);
   assert.deepEqual(sample.config.design, design.sort((a, b) => a.run_id - b.run_id));
   assert.deepEqual(sample.config.features.map((f) => [f.name, f.levels]), features.map((f) => [f.name, f.levels]));
-  // The example's responses are the simulated, realistic set (scripts/make-example-data.js).
+  // The example uses the same simulated responses as the notebook's download (scripts/make-example-data.js).
   const wide = CBC.parseResponses(sample.responsesCsv);
-  assert.deepEqual(wide, CBC.parseResponses(read("example/Survey_response.csv")));
+  assert.deepEqual(wide, CBC.parseResponses(read("Survey_response.csv")));
   assert.equal(wide.rows.length, 200);
   for (const row of wide.rows) {
     for (let q = 0; q < 36; q += 4) assert.ok(row.values.slice(q, q + 4).reduce((a, b) => a + b, 0) <= 1, "one choice per question");
@@ -180,9 +180,12 @@ test("attribute importance and willingness to pay", () => {
   assert.ok(team.willingness_to_pay > 0);
   assert.ok(CBC.resultFiles(result)["conjoint_attribute_importance.csv"].startsWith("feature,effect_range,importance,"));
 
-  // The notebook's original sample is close to random: price does not lower choice there.
-  const original = CBC.analyze(features, CBC.parseDesign(read("fractional_factorial_design.csv"), features), CBC.parseResponses(read("Survey_response.csv")));
-  assert.equal(CBC.willingnessToPay(original, "Monthly_membership_fee_$").ok, false);
+  // When a higher price does not lower choice, willingness to pay is refused rather than invented.
+  const priceUp = {
+    ...result,
+    coefficients: result.coefficients.map((row) => (row.feature === "Monthly_membership_fee_$" ? { ...row, coefficient: -row.coefficient } : row)),
+  };
+  assert.equal(CBC.willingnessToPay(priceUp, "Monthly_membership_fee_$").ok, false);
   assert.equal(CBC.willingnessToPay(result, "Visit_access_options").ok, false);
 });
 

@@ -1,7 +1,7 @@
 // Rebuilds the built-in live example (healthcare membership plan):
 //   assets/sample-example.js
-// Features and design come from sample-data/; the example's responses come from
-// sample-data/example/Survey_response.csv (see scripts/make-example-data.js).
+// Features, design and responses all come from sample-data/, the same files as
+// the Python notebook's download (responses: scripts/make-example-data.js).
 // Run with:  node scripts/build-sample.js
 const fs = require("node:fs");
 const path = require("node:path");
@@ -17,7 +17,7 @@ const SAMPLES = [
     name: "Example: healthcare membership plan",
     note: "Simulated data: 200 made-up respondents with realistic preferences, not real people.",
     teaser: "See a finished study first: a healthcare membership plan with 200 simulated respondents.",
-    responses: "example/Survey_response.csv",
+    responses: "Survey_response.csv",
     buttonLabel: "Use the sample healthcare example",
     sourceName: "Sample: healthcare membership plan",
     theme: "",
